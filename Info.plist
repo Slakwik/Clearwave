@@ -5,7 +5,7 @@
 <key>CFBundleName</key><string>Clearwave</string>
 <key>CFBundleIconFile</key><string>Clearwave</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.0</string>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleShortVersionString</key><string>2.0.1</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

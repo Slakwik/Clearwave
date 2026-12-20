@@ -8,6 +8,12 @@ let supportedFormats = ["mp3","mp4","m4a","wav","aiff","aif","flac"]
 let types = supportedFormats.compactMap { UTType(filenameExtension:$0) }
 func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
 
+// Only the counter and waveform subscribe to the playback clock.
+@MainActor final class Playhead:ObservableObject {
+    let timer=Timer.publish(every:0.1,on:.main,in:.common).autoconnect()
+    @Published var seconds=0.0
+}
+
 @MainActor final class Studio:ObservableObject {
     @Published var mode=4
     @Published var section=1
@@ -129,7 +135,11 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     @Published var amount = 0.0
     @Published var before = false
     @Published var playing = false
-    @Published var time = 0.0
+    let playhead=Playhead()
+    var time:Double {
+        get {playhead.seconds}
+        set {playhead.seconds=newValue}
+    }
     @Published var dirty = false
     @Published var cover:NSImage?
     var live:LivePlayer?
@@ -150,7 +160,10 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
             if live.finished || !live.engine.isRunning {
                 live.pause();playing=false;time=live.finished ? duration : live.time
             } else {time=live.time}
-        } else if let player {playing=player.isPlaying;time=playing ? player.currentTime : duration}
+        } else if let player {
+            if player.isPlaying {time=player.currentTime}
+            else {playing=false;time=duration}
+        }
     }
     func startLive(_ input:URL, resume:Bool) async throws {
         let pcm=try await Task.detached(priority:.userInitiated){try LivePlayer.read(input)}.value
@@ -333,48 +346,10 @@ struct Dial:View {
         }.frame(maxWidth:.infinity)
     }
 }
-struct CompareControls:View {
+struct TrackWave:View {
     @ObservedObject var m:Studio
+    @ObservedObject var playhead:Playhead
     var body:some View {
-        if m.result?.master != nil {
-            Button {
-                if m.cycle != nil {m.cycle=nil}
-                else {
-                    let start=min(m.time,max(0,m.duration-8))
-                    m.cycle=start
-                    if start<m.time {m.seek(start)}
-                }
-            } label:{
-                Image(systemName:"repeat")
-                Text("8 с")
-            }.foregroundStyle(m.cycle==nil ? Color.white:mint).help("Повторять 8 секунд от текущего места")
-            Toggle("LUFS",isOn:$m.match).toggleStyle(.checkbox).disabled(m.blind != nil || m.listenDelta)
-                .help("Выровнять интегральную громкость оригинала и мастера при сравнении")
-            Button(m.blind==nil ? "Вслепую" : "Показать"){m.blindTest()}
-            if let flip=m.blind {
-                Picker("",selection:Binding(get:{m.before != flip},set:{m.audition($0 != flip ? 0:1)})) {
-                    Text("A").tag(true);Text("B").tag(false)
-                }.labelsHidden().pickerStyle(.segmented).frame(width:136)
-            } else {
-                Picker("",selection:Binding(get:{m.listenDelta ? 2 : m.before ? 0:1},set:{m.audition($0)})) {
-                    Text("Оригинал").tag(0);Text(m.dirty ? "Прошлый" : "Мастер").tag(1)
-                    if m.removed != nil {Text("Что убрано").tag(2)}
-                }.labelsHidden().pickerStyle(.segmented).frame(width:281)
-                .help("«Что убрано» воспроизводит только разницу до и после спектральной очистки")
-            }
-        } else {Text("Оригинал").foregroundStyle(.secondary)}
-    }
-}
-struct Panel:View {
-    @StateObject var m=Studio()
-    func control(_ title:String,_ hint:String,_ v:Binding<Double>)->some View {
-        VStack(spacing:5) {
-            HStack {Text(title).font(.headline); Spacer();Text("\(Int((v.wrappedValue*100).rounded()))%").monospacedDigit().foregroundStyle(mint)}
-            Slider(value:v,in:0...1)
-            Text(hint).font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
-        }.padding(16).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
-    }
-    var waveform:some View {
         Canvas { ctx,size in
             let values=m.result?.bars ?? []
             let count=max(1,values.count), w=size.width/CGFloat(count)
@@ -392,7 +367,7 @@ struct Panel:View {
                 }
                 let h=max(2,size.height*min(1,CGFloat(v)))
                 let rect=CGRect(x:CGFloat(i)*w,y:(size.height-h)/2,width:max(1,w-1),height:h)
-                ctx.fill(Path(roundedRect:rect,cornerRadius:1),with:.color(Double(i)/Double(count)<m.time/max(0.01,m.duration) ? mint : .white.opacity(0.44)))
+                ctx.fill(Path(roundedRect:rect,cornerRadius:1),with:.color(Double(i)/Double(count)<playhead.seconds/max(0.01,m.duration) ? mint : .white.opacity(0.44)))
             }
         }.frame(height:62).contentShape(Rectangle()).overlay {
             GeometryReader { geo in
@@ -402,22 +377,109 @@ struct Panel:View {
             }
         }
     }
+}
+
+struct TrackTime:View {
+    @ObservedObject var m:Studio
+    @ObservedObject var playhead:Playhead
+    var body:some View {
+        Text(stamp(playhead.seconds)+" / "+stamp(m.duration))
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+            .frame(width:96,height:24,alignment:.leading)
+        .onReceive(playhead.timer) {_ in
+            m.tick()
+        }
+    }
+}
+
+// Keep the native control and its segments alive across SwiftUI updates.
+struct StableSegments:NSViewRepresentable {
+    let labels:[String]
+    let selected:Int
+    let choose:(Int)->Void
+
+    final class Coordinator:NSObject {
+        var choose:(Int)->Void
+        init(_ choose:@escaping (Int)->Void) {self.choose=choose}
+        @objc func changed(_ sender:NSSegmentedControl) {
+            choose(sender.selectedSegment)
+        }
+    }
+    func makeCoordinator()->Coordinator {Coordinator(choose)}
+    func makeNSView(context:Context)->NSSegmentedControl {
+        let control=NSSegmentedControl(labels:labels,trackingMode:.selectOne,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
+        control.segmentDistribution = .fillProportionally
+        control.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        return control
+    }
+    func updateNSView(_ control:NSSegmentedControl,context:Context) {
+        context.coordinator.choose=choose
+        if control.segmentCount != labels.count {control.segmentCount=labels.count}
+        for (index,title) in labels.enumerated() where control.label(forSegment:index) != title {
+            control.setLabel(title,forSegment:index)
+        }
+        if control.selectedSegment != selected {control.selectedSegment=selected}
+        control.isEnabled=context.environment.isEnabled
+    }
+    func sizeThatFits(_ proposal:ProposedViewSize,nsView:NSSegmentedControl,context:Context)->CGSize? {
+        CGSize(width:proposal.width ?? nsView.intrinsicContentSize.width,height:nsView.intrinsicContentSize.height)
+    }
+}
+
+struct CompareControls:View {
+    @ObservedObject var m:Studio
+    var body:some View {
+        if m.result?.master != nil {
+            HStack(spacing:8) {
+            Button {
+                if m.cycle != nil {m.cycle=nil}
+                else {
+                    let start=min(m.time,max(0,m.duration-8))
+                    m.cycle=start
+                    if start<m.time {m.seek(start)}
+                }
+            } label:{
+                Image(systemName:"repeat")
+                Text("8 с")
+            }.foregroundStyle(m.cycle==nil ? Color.white:mint).help("Повторять 8 секунд от текущего места")
+            Toggle("LUFS",isOn:$m.match).toggleStyle(.checkbox).disabled(m.blind != nil || m.listenDelta)
+                .help("Выровнять интегральную громкость оригинала и мастера при сравнении")
+            Button {m.blindTest()} label:{Text(m.blind==nil ? "Вслепую" : "Показать").frame(width:68)}
+            if let flip=m.blind {
+                StableSegments(labels:["A","B"],selected:m.before != flip ? 0:1) {
+                    m.audition(($0==0) != flip ? 0:1)
+                }.frame(width:288,height:26)
+            } else {
+                StableSegments(labels:["Оригинал",m.dirty ? "Прошлый" : "Мастер"] + (m.removed == nil ? [] : ["Что убрано"]),
+                               selected:m.listenDelta ? 2 : m.before ? 0:1,choose:m.audition)
+                .frame(width:288,height:26)
+                .help("«Что убрано» воспроизводит только разницу до и после спектральной очистки")
+            }
+            }.frame(width:528,height:28,alignment:.trailing)
+        } else {Text("Оригинал").foregroundStyle(.secondary)}
+    }
+}
+struct Panel:View {
+    @StateObject var m=Studio()
+    func control(_ title:String,_ hint:String,_ v:Binding<Double>)->some View {
+        VStack(spacing:5) {
+            HStack {Text(title).font(.headline); Spacer();Text("\(Int((v.wrappedValue*100).rounded()))%").monospacedDigit().foregroundStyle(mint)}
+            Slider(value:v,in:0...1)
+            Text(hint).font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
+        }.padding(16).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
+    }
     var body:some View {
         VStack(spacing:13) {
             HStack {
                 Image(systemName:"waveform").foregroundStyle(mint)
                 Text("Clearwave").font(.title3.bold())
-                Text("2.0").font(.caption.weight(.medium)).foregroundStyle(mint)
+                Text("2.0.1").font(.caption.weight(.medium)).foregroundStyle(mint)
                 Spacer()
                 Button("Открыть файл…"){m.choose()}.keyboardShortcut("o").disabled(m.busy)
             }
-            Picker("",selection:Binding(get:{m.mode},set:{m.switchMode($0)})) {
-                    Text("Мастеринг").tag(4)
-                    Text("Базовый").tag(0)
-                    Text("Расширенный").tag(1)
-                    Text("Нейросеть").tag(2)
-                    Text("Глубокая реставрация").tag(3)
-                }.labelsHidden().pickerStyle(.segmented).disabled(m.busy)
+            StableSegments(labels:["Мастеринг","Базовый","Расширенный","Нейросеть","Глубокая реставрация"],
+                           selected:m.mode==4 ? 0:m.mode+1) {m.switchMode($0==0 ? 4:$0-1)}
+                .frame(width:740,height:26).disabled(m.busy)
             VStack(spacing:12) {
                 if let info=m.result {
                     HStack(spacing:12) {
@@ -427,22 +489,21 @@ struct Panel:View {
                             Text("\(String(info.rate)) Гц  •  "+(info.channels==2 ? "Стерео" : "Моно")).foregroundStyle(.secondary)
                         }
                         Spacer()
-                    }
-                    waveform
-                    HStack {
-                        Button {m.toggle()} label:{Image(systemName:m.playing ? "pause.fill":"play.fill").frame(width:30)}.keyboardShortcut(.space,modifiers:[])
-                        Text(stamp(m.time)+" / "+stamp(m.duration)).monospacedDigit()
-                        Spacer()
+                    }.frame(height:48)
+                    TrackWave(m:m,playhead:m.playhead)
+                    HStack(spacing:6) {
+                        Button {m.toggle()} label:{Image(systemName:m.playing ? "pause.fill":"play.fill").frame(width:30,height:16)}.keyboardShortcut(.space,modifiers:[])
+                        TrackTime(m:m,playhead:m.playhead)
+                        Spacer(minLength:0)
                         if m.mode==4 {
                             CompareControls(m:m)
                         } else {
                         Toggle("Сравнять RMS",isOn:$m.match).toggleStyle(.checkbox).help("Выровнять среднеквадратичные уровни при прослушивании. Экспорт не меняется.")
-                        Picker("",selection:Binding(get:{m.before},set:{m.select($0)})) {
-                            Text("Оригинал").tag(true)
-                            Text(m.mode==3 && m.apolloSeconds==nil ? "Предыдущая" : "Обработка").tag(false)
-                        }.labelsHidden().pickerStyle(.segmented).frame(width:218)
+                        StableSegments(labels:["Оригинал",m.mode==3 && m.apolloSeconds==nil ? "Предыдущая" : "Обработка"],
+                                       selected:m.before ? 0:1) {m.select($0==0)}
+                            .frame(width:240,height:26)
                         }
-                    }
+                    }.frame(height:28)
                 } else {
                     Spacer()
                     Image(systemName:"arrow.down.doc").font(.system(size:36)).foregroundStyle(mint)
@@ -544,7 +605,7 @@ struct Panel:View {
                     control("Суббас","Ослабить рокот ниже 32 Гц",$m.controls.rumble)
                 }
                 }
-            }.disabled(m.busy)
+            }.frame(height:275,alignment:.top).disabled(m.busy)
             HStack {
                 VStack(alignment:.leading,spacing:5) {
                     Text(m.status).lineLimit(2).help(m.status)
@@ -559,7 +620,7 @@ struct Panel:View {
                 Button(m.dirty ? (m.mode==4 ? "Собрать мастер" : m.advanced ? "Повторить" : m.mode==3 && m.apolloSeconds==nil ? "Запустить Apollo" : "Применить") : "Сохранить MP3…") {
                     if m.dirty {m.process()} else {m.save()}
                 }.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black).controlSize(.large).disabled(m.src==nil || m.busy)
-            }
+            }.frame(height:49)
         }.padding(20).frame(width:780).background(Color(red:0.066,green:0.079,blue:0.123)).preferredColorScheme(.dark).tint(mint)
         .onChange(of:m.master) {m.masterChanged()}
         .onChange(of:m.restoration) {m.changed()}
@@ -571,9 +632,6 @@ struct Panel:View {
             guard let url=urls.first,!m.busy else {return false}
             m.load(url);return true
         } isTargeted:{m.hover=$0}
-        .onReceive(Timer.publish(every:0.1,on:.main,in:.common).autoconnect()) {_ in
-            m.tick()
-        }
         .onAppear {NSApp.activate(ignoringOtherApps:true); if let path=CommandLine.arguments.dropFirst().first,path.hasPrefix("/") {m.load(URL(fileURLWithPath:path))}}
     }
 }
