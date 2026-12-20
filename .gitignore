@@ -1,0 +1,15 @@
+.DS_Store
+*.app/
+build/
+*.pt
+*.onnx
+*.bin
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.mp4
+*.aif*
+__pycache__/
+.venv/
+.env*

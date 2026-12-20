@@ -1,0 +1,26 @@
+Clearwave · Локальное разделение дорожек
+
+Автоматический режим читает UVR-MDX-NET-Inst_HQ_3.onnx из установленного
+Ultimate Vocal Remover. Веса в приложение Clearwave не копируются.
+https://github.com/Anjok07/ultimatevocalremovergui
+Файл модели в поставке UVR на этом Mac
+/Applications/Ultimate Vocal Remover.app/Contents/Resources/models/MDX_Net_Models/UVR-MDX-NET-Inst_HQ_3.onnx
+SHA-256 317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc
+
+Для распознавания используется ONNX Runtime 1.23.2 на CPU с двумя потоками.
+https://github.com/microsoft/onnxruntime
+Библиотека установлена отдельно рядом с окружением Apollo. Для настройки
+на новом Mac с CPython 3.12 и NumPy в окружении Clearwave выполните
+
+rt="$HOME/Library/Application Support/Clearwave"
+uv pip install --no-cache --python "$rt/runtime/bin/python" --target "$rt/stems-ort" --no-deps onnxruntime==1.23.2
+
+Сигнал обрабатывается при 44,1 кГц, затем инструментал возвращается к
+частоте и длине оригинала. Вокал получается вычитанием инструментала.
+В нём могут оставаться звуки инструментов и реверберация. Для точных
+правок используйте готовые дорожки с одинаковым началом и длительностью.
+
+Если загружена только одна дорожка, вторую получаем вычитанием из микса.
+Если загружены обе, их сумма заменяет микс. Одновременная смена уровня
+у двух дорожек может повысить пиковую амплитуду. При импорте внешних
+файлов модель и Python не требуются.

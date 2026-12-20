@@ -1,0 +1,6 @@
+Apollo: Band-sequence Modeling for High-Quality Music Restoration in Compressed Audio
+Kai Li and Yi Luo, 2024. CC BY-SA 4.0, see LICENSE.
+https://github.com/JusperLee/Apollo/blob/main/look2hear/models/apollo.py
+https://huggingface.co/JusperLee/Apollo/tree/c68bd80fdd9c0d93d2f4a833cb154624f660a561
+Original checkpoint SHA256 99d9af7f1ff20e63c393035513a655392818d66b4d7fc23d658175c1f15e8d76.
+Clearwave modifications under CC BY-SA 4.0: training-only metadata removed, standalone Module, cached rotary sign, segmented inference with CPU spectral transforms and Metal backbone.
