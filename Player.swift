@@ -16,6 +16,23 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
 
 @MainActor final class Studio:ObservableObject {
     @Published var mode=4
+    @Published var voice=VoiceSettings()
+    @Published var voicePreset=1
+    var voicePlayer:VoicePlayer?
+    func chooseVoice(_ index:Int) {
+        voicePreset=index
+        voice=VoiceSettings.preset(index,result?.voice)
+        voicePlayer?.settings=voice
+    }
+    func monitorVoice(_ index:Int) {
+        before=index==0;listenDelta=index==2
+        voicePlayer?.monitor=index
+    }
+    func discardOutput() {
+        let fm=FileManager.default
+        if let voice=result?.voice {try? fm.removeItem(at:voice.folder)}
+        for file in [result?.master?.delta,result?.url].compactMap({$0}) {try? fm.removeItem(at:file)}
+    }
     @Published var section=1
     @Published var master=MasterSettings()
     @Published var listenDelta=false
@@ -71,6 +88,7 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     @Published var match=true
     var applied=Controls()
     func balance() {
+        voicePlayer?.match=match
         live?.update(knobs,before,match)
         let ratio=max(0.001,result?.previewRatio ?? 1)
         original?.volume=match ? Float(min(1,ratio)) : 1
@@ -78,6 +96,7 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     }
     func changed() {
         guard result != nil,!busy else {return}
+        if mode==5 {return}
         if mode==4 {masterChanged();return}
         if advanced,let live {
             before=false
@@ -92,6 +111,11 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     func switchMode(_ value:Int) {
         guard value != mode else {return}
         let resume=playing
+        if let voicePlayer {
+            voicePlayer.pause();time=voicePlayer.position
+            self.voicePlayer=nil;playing=false;listenDelta=false;before=true
+            original?.currentTime=time
+        }
         if let current=live {
             current.pause();time=current.time;playing=false;live=nil
             player?.currentTime=time
@@ -103,6 +127,15 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
             dirty=true;status="Настройте обработку и повторите расчёт"
         }
         if let result {
+            if mode==5 {
+                player?.pause();playing=false
+                if let info=result.voice {
+                    voicePlayer=VoicePlayer(info,voice);voicePlayer?.match=match
+                    try? voicePlayer?.seek(time);monitorVoice(1)
+                    dirty=false;status="Настройки применяются во время прослушивания"
+                } else {process()}
+                return
+            }
             if mode==4 {
                 player?.pause();playing=false;select(true)
                 if result.master?.settings==master {dirty=false;status="Мастер готов"}
@@ -146,10 +179,28 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     func seek(_ t:Double) {
         time=t
         if cycle != nil {cycle=min(t,max(0,duration-8))}
+        if let voicePlayer {
+            do {try voicePlayer.seek(t)} catch {playing=false;status=error.localizedDescription}
+            return
+        }
         if let live {live.time=t} else {player?.currentTime=t}
     }
     func tick() {
         guard playing else {return}
+        if let voicePlayer {
+            if let start=cycle,voicePlayer.position>=start+8 || !voicePlayer.running && voicePlayer.failed==nil {
+                do {
+                    try voicePlayer.seek(start)
+                    if !voicePlayer.running {try voicePlayer.play()}
+                } catch {playing=false;status=error.localizedDescription}
+            }
+            time=voicePlayer.position
+            if !voicePlayer.running {
+                playing=false
+                if let error=voicePlayer.failed {status=error}
+            }
+            return
+        }
         if let start=cycle,let p=player,mode==4,p.currentTime>=start+8 || !p.isPlaying {
             p.currentTime=start
             if !p.isPlaying {p.play()}
@@ -176,7 +227,7 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     var raw:URL?
     var original,clean:AVAudioPlayer?
     var player:AVAudioPlayer? {listenDelta ? removed : (before ? original : clean)}
-    var duration:Double {player?.duration ?? 0}
+    var duration:Double {voicePlayer != nil ? (clean?.duration ?? 0) : (player?.duration ?? 0)}
     func choose() {
         let p = NSOpenPanel()
         p.allowedContentTypes = types
@@ -185,12 +236,14 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     func load(_ url:URL) {
         guard !busy else {return}
         guard supportedFormats.contains(url.pathExtension.lowercased()) else {status="Поддерживаются MP3, M4A, MP4, WAV, FLAC и AIFF";return}
+        voicePlayer?.pause();voicePlayer=nil
         live?.pause();live=nil;player?.stop(); playing=false; time=0
         apolloSeconds=nil;cycle=nil;blind=nil;listenDelta=false;removed=nil
         if let src,src != url,master.voice != nil || master.music != nil {
             master.voice=nil;master.music=nil;master.stems=false
         }
-        for file in [raw,raw?.appendingPathExtension("restored.wav"),raw?.appendingPathExtension("instrumental.wav"),result?.master?.delta,result?.url].compactMap({$0}) {try? FileManager.default.removeItem(at:file)}
+        discardOutput()
+        for file in [raw,raw?.appendingPathExtension("restored.wav"),raw?.appendingPathExtension("instrumental.wav")].compactMap({$0}) {try? FileManager.default.removeItem(at:file)}
         original=nil; clean=nil; result=nil; raw=nil; src=url; cover=nil
         process()
     }
@@ -203,6 +256,8 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
         time=player?.currentTime ?? 0; player?.pause(); playing=false
         blind=nil
         let chain=mode==4 ? master:nil
+        let isVoice=mode==5
+        let helper=Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/deep-filter")
         let config=configuration, input=raw ?? dir.appendingPathComponent(UUID().uuidString+".wav"), needsDecode=raw==nil
         Task {
             do {
@@ -210,6 +265,16 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
                     try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
                     if needsDecode {try decode(source,input)}
                     try Task.checkCancellation()
+                    if isVoice {
+                        var last = -1
+                        return try prepareVoice(input,dir,helper) {label,fraction in
+                            let next=Int(fraction*100)
+                            if next != last {
+                                last=next
+                                DispatchQueue.main.async {self.status=label;self.amount=fraction}
+                            }
+                        }
+                    }
                     if let chain {
                         var last="",percent = -1
                         return try makeMaster(input,dir,chain) { label,fraction in
@@ -236,7 +301,7 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
                 let a = try AVAudioPlayer(contentsOf:input), b = try AVAudioPlayer(contentsOf:ready.url)
                 let difference=try ready.master?.delta.map {try AVAudioPlayer(contentsOf:$0)}
                 listenDelta=false;removed=difference
-                for old in [result?.url,result?.master?.delta].compactMap({$0}) {try? FileManager.default.removeItem(at:old)}
+                discardOutput()
                 raw=input; original=a; clean=b; result=ready; before=false
                 if advanced && needsDecode {knobs=ready.suggested}
                 applied=configuration
@@ -244,6 +309,12 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
                 b.currentTime=time; dirty=false; status="Готово к прослушиванию"
                 if mode==4 {
                     status=String(format:"Мастер готов  •  %.1f с",Date().timeIntervalSince(started))
+                }
+                if let info=ready.voice {
+                    chooseVoice(voicePreset)
+                    voicePlayer=VoicePlayer(info,voice);voicePlayer?.match=match
+                    try voicePlayer?.seek(time)
+                    status="Голос готов. Настройки можно менять на слух."
                 }
                 if advanced {try await startLive(input,resume:false)}
                 if needsDecode {
@@ -264,7 +335,16 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
         }
     }
     func toggle() {
-        guard let p=player,!busy else {return}
+        guard !busy else {return}
+        if let voicePlayer {
+            if playing {voicePlayer.pause();time=voicePlayer.position;playing=false}
+            else {
+                do {try voicePlayer.play();playing=true}
+                catch {status=error.localizedDescription}
+            }
+            return
+        }
+        guard let p=player else {return}
         if let live {
             if playing {live.pause();time=live.time;playing=false}
             else {do {try live.play();playing=true} catch {status=error.localizedDescription}}
@@ -280,18 +360,19 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
         player?.pause(); before=value; player?.currentTime=pos
         if playing {player?.play()}
     }
-    func save() {
+    func save(asWave:Bool=false) {
         guard let source=src,let wav=result?.url,!dirty,!busy else {return}
         let p=NSSavePanel()
-        p.allowedContentTypes=[.mp3]
-        let suffix=mode==4 ? " - Master.mp3" : mode==3 ? " - Apollo \(Int((restoration*100).rounded())).mp3" : " - Clearwave.mp3"
+        let speech=mode==5 ? result?.voice:nil, tuning=voice
+        p.allowedContentTypes=asWave ? [.wav]:[.mp3]
+        let suffix=mode==5 ? (asWave ? " - Voice.wav":" - Voice.mp3") : mode==4 ? " - Master.mp3" : mode==3 ? " - Apollo \(Int((restoration*100).rounded())).mp3" : " - Clearwave.mp3"
         p.nameFieldStringValue=source.deletingPathExtension().lastPathComponent+suffix
         guard p.runModal() == .OK, let dest=p.url else {return}
         let protectedFiles=[source,master.voice,master.music,master.reference].compactMap{$0?.resolvingSymlinksInPath().standardizedFileURL}
         if protectedFiles.contains(dest.resolvingSymlinksInPath().standardizedFileURL) {status="Выберите другое имя, чтобы сохранить исходные файлы";return}
         let ceiling=mode==4 ? result?.master?.settings.ceiling : nil
         let input=raw, settings=configuration
-        busy=true; amount=0; status="Экспорт MP3…"
+        busy=true; amount=0; status=asWave ? "Экспорт WAV…" : "Экспорт MP3…"
         Task {
             do {
                 let stats=try await Task.detached(priority:.utility) {
@@ -299,7 +380,17 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
                     defer {try? FileManager.default.removeItem(at:tmp)}
                     var rendered:URL?
                     defer {if let rendered {try? FileManager.default.removeItem(at:rendered)}}
-                    if settings.advanced != nil,let input {
+                    if let speech {
+                        let path=dir.appendingPathComponent(UUID().uuidString+".wav")
+                        rendered=path
+                        try exportVoice(speech,tuning,path) { value in
+                            DispatchQueue.main.async {self.amount=value*0.85}
+                        }
+                        if asWave {
+                            try Data(contentsOf:path,options:.mappedIfSafe).write(to:dest,options:.atomic)
+                            return ""
+                        }
+                    } else if settings.advanced != nil,let input {
                         rendered=try render(input,dir,settings) { value in
                             DispatchQueue.main.async {self.amount=value*0.85}
                         }.url
@@ -459,6 +550,15 @@ struct CompareControls:View {
         } else {Text("Оригинал").foregroundStyle(.secondary)}
     }
 }
+private struct ExportStyle:ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label.font(.system(size:13,weight:.semibold)).lineLimit(1)
+            .foregroundStyle(Color.black).padding(.horizontal,16).frame(height:32)
+            .background(mint.opacity(configuration.isPressed ? 0.74 : 1),in:Capsule())
+            .opacity(enabled ? 1:0.45)
+    }
+}
 struct Panel:View {
     @StateObject var m=Studio()
     func control(_ title:String,_ hint:String,_ v:Binding<Double>)->some View {
@@ -473,12 +573,12 @@ struct Panel:View {
             HStack {
                 Image(systemName:"waveform").foregroundStyle(mint)
                 Text("Clearwave").font(.title3.bold())
-                Text("2.0.1").font(.caption.weight(.medium)).foregroundStyle(mint)
+                Text("2.1").font(.caption.weight(.medium)).foregroundStyle(mint)
                 Spacer()
                 Button("Открыть файл…"){m.choose()}.keyboardShortcut("o").disabled(m.busy)
             }
-            StableSegments(labels:["Мастеринг","Базовый","Расширенный","Нейросеть","Глубокая реставрация"],
-                           selected:m.mode==4 ? 0:m.mode+1) {m.switchMode($0==0 ? 4:$0-1)}
+            StableSegments(labels:["Мастеринг","Голос","Базовый","Расширенный","Нейросеть","Глубокая реставрация"],
+                           selected:[4,5,0,1,2,3].firstIndex(of:m.mode) ?? 0) {m.switchMode([4,5,0,1,2,3][$0])}
                 .frame(width:740,height:26).disabled(m.busy)
             VStack(spacing:12) {
                 if let info=m.result {
@@ -486,7 +586,7 @@ struct Panel:View {
                         if let art=m.cover {Image(nsImage:art).resizable().scaledToFill().frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:7))}
                         VStack(alignment:.leading,spacing:4) {
                             Text(m.src?.lastPathComponent ?? "").lineLimit(1).truncationMode(.middle).font(.headline)
-                            Text("\(String(info.rate)) Гц  •  "+(info.channels==2 ? "Стерео" : "Моно")).foregroundStyle(.secondary)
+                            Text((info.voice != nil ? "48 кГц" : "\(String(info.rate)) Гц")+"  •  "+(info.channels==2 ? "Стерео" : "Моно")).foregroundStyle(.secondary)
                         }
                         Spacer()
                     }.frame(height:48)
@@ -497,6 +597,8 @@ struct Panel:View {
                         Spacer(minLength:0)
                         if m.mode==4 {
                             CompareControls(m:m)
+                        } else if m.mode==5 && m.voicePlayer != nil {
+                            VoiceCompare(m:m)
                         } else {
                         Toggle("Сравнять RMS",isOn:$m.match).toggleStyle(.checkbox).help("Выровнять среднеквадратичные уровни при прослушивании. Экспорт не меняется.")
                         StableSegments(labels:["Оригинал",m.mode==3 && m.apolloSeconds==nil ? "Предыдущая" : "Обработка"],
@@ -507,7 +609,7 @@ struct Panel:View {
                 } else {
                     Spacer()
                     Image(systemName:"arrow.down.doc").font(.system(size:36)).foregroundStyle(mint)
-                    Text(m.src?.lastPathComponent ?? "Перетащите сюда трек").font(.title3.bold()).lineLimit(1)
+                    Text(m.src?.lastPathComponent ?? (m.mode==5 ? "Перетащите сюда запись речи" : "Перетащите сюда трек")).font(.title3.bold()).lineLimit(1)
                     Text("M4A    •    MP4    •    MP3    •    WAV    •    FLAC    •    AIFF").foregroundStyle(.secondary)
                     Spacer()
                 }
@@ -517,6 +619,8 @@ struct Panel:View {
             VStack(spacing:12) {
                 if m.mode==4 {
                     MasterPanel(m:m)
+                } else if m.mode==5 {
+                    VoicePanel(m:m)
                 } else if m.mode==3 {
                     VStack(alignment:.leading,spacing:14) {
                         HStack {
@@ -617,11 +721,15 @@ struct Panel:View {
                     Button("Остановить") {m.rendering?.cancel()}
                     Text("\(Int(m.amount*100))%").monospacedDigit()
                 }
+                if m.mode==5 && !m.dirty && m.voicePlayer != nil {
+                    Button("WAV…"){m.save(asWave:true)}.disabled(m.busy).help("Моно, 48 кГц, 24 бита")
+                }
                 Button(m.dirty ? (m.mode==4 ? "Собрать мастер" : m.advanced ? "Повторить" : m.mode==3 && m.apolloSeconds==nil ? "Запустить Apollo" : "Применить") : "Сохранить MP3…") {
                     if m.dirty {m.process()} else {m.save()}
-                }.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black).controlSize(.large).disabled(m.src==nil || m.busy)
+                }.buttonStyle(ExportStyle()).disabled(m.src==nil || m.busy)
             }.frame(height:49)
         }.padding(20).frame(width:780).background(Color(red:0.066,green:0.079,blue:0.123)).preferredColorScheme(.dark).tint(mint)
+        .onChange(of:m.voice) {m.voicePlayer?.settings=m.voice}
         .onChange(of:m.master) {m.masterChanged()}
         .onChange(of:m.restoration) {m.changed()}
         .onChange(of:m.strength) {m.changed()}

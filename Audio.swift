@@ -73,6 +73,7 @@ struct ResultFile {
     let suggested:Advanced
     var previewRatio:Double
     var master:MasterInfo? = nil
+    var voice:VoiceInfo? = nil
 }
 enum AudioError:LocalizedError {
     case unsupported
