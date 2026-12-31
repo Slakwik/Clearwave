@@ -5,6 +5,10 @@ struct MasterSettings:Equatable {
     var stems=false,voice:URL?,music:URL?
     var voiceDB=0.8,musicDB=0.0,deEss=0.25
     var cleanup=true,treble=0.34,whistle=0.40,focus=0
+    var easyAudio=true, easy=EasySettings()
+    var editorState:Data?
+    var useEditor=false
+    var fullState:Data? {useEditor ? editorState:nil}
     var equalize=true,autoEQ=true,uniform=true
     var manual=Advanced()
     var tone=0.30
@@ -12,7 +16,7 @@ struct MasterSettings:Equatable {
     var compress=true
     var mix=MixTuning(referenceAmount:0.35,ratio:1.35,thresholdDB:-16.0,attackMS:30,releaseMS:160)
     var drive=1.0,ceiling = -1.3
-    var useCleanup:Bool {cleanup && (treble>0 || whistle>0)}
+    var useCleanup:Bool {cleanup && (easyAudio ? (fullState != nil || easy.active) : (treble>0 || whistle>0))}
     var tuning:MixTuning {
         var t=mix
         t.eq=autoEQ ? nil : manual
@@ -122,11 +126,17 @@ func makeMaster(_ input:URL,_ folder:URL,_ settings:MasterSettings,
     try Task.checkCancellation()
     if settings.useCleanup {
         let cleaned=file("clean")
-        if settings.focus==2 && original.channels==1 {
-            throw NSError(domain:"Clearwave",code:4,userInfo:[NSLocalizedDescriptionKey:"Для моно выберите «Весь микс». В моно канал Side отсутствует."])
-        }
-        marks=try suppress(signal,cleaned,settings.whistle,shimmer:settings.treble,focus:settings.focus) {
-            step("Спектральная очистка",$0*0.19)
+        if settings.easyAudio {
+            try EasyProcessor().render(signal,cleaned,settings.easy,state:settings.fullState) {
+                step("EasyAudio · Исправление трека",$0*0.19)
+            }
+        } else {
+            if settings.focus==2 && original.channels==1 {
+                throw NSError(domain:"Clearwave",code:4,userInfo:[NSLocalizedDescriptionKey:"Для моно выберите «Весь микс». В моно канал Side отсутствует."])
+            }
+            marks=try suppress(signal,cleaned,settings.whistle,shimmer:settings.treble,focus:settings.focus) {
+                step("Спектральная очистка",$0*0.19)
+            }
         }
         deltaGain=try removedAudio(signal,cleaned,delta)
         signal=cleaned

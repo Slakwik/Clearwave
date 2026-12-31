@@ -95,18 +95,45 @@ struct MasterPanel:View {
         note("Без файлов UVR разделит микс локально. Можно выбрать одну или обе дорожки с тем же началом и длиной, что у оригинала.")
     }
     @ViewBuilder var cleanup:some View {
-        enable("Спектральная очистка",$m.master.cleanup)
-        Group {
-            Picker("",selection:$m.master.focus) {
-                Text("Весь микс").tag(0)
-                Text("Только Mid").tag(1)
-                Text("Только Side").tag(2)
-            }.labelsHidden().pickerStyle(.segmented)
-            line("Мерцание",$m.master.treble)
-            line("Свист • нейросеть",$m.master.whistle)
-        }.disabled(!m.master.cleanup)
-        note("Мерцание ослабляет короткие спектральные всплески, нейросеть ищет узкие пики от 4,1 до 15 кГц. Оранжевые метки показывают срабатывания.")
-        note("После расчёта выберите «Что убрано». Если слышны ноты или согласные, уменьшите интенсивность и сравните снова.")
+        HStack {
+            enable("Очистка",$m.master.cleanup)
+            if m.master.easyAudio {
+                Button {m.openEditor()} label:{Label("Весь EasyAudio…",systemImage:"slider.horizontal.3")}
+                    .help("Открыть все модули EasyAudio и настроить их во время прослушивания")
+            }
+            Spacer()
+            StableSegments(labels:["Clearwave","EasyAudio"],selected:m.master.easyAudio ? 1:0) {
+                m.master.easyAudio = $0==1
+                m.master.cleanup=true
+            }.frame(width:244,height:26)
+        }
+        if m.master.easyAudio {
+            if m.master.fullState != nil {
+                VStack(alignment:.leading,spacing:12) {
+                    Label("Настройки из редактора EasyAudio",systemImage:"checkmark.circle.fill")
+                        .font(.headline).foregroundStyle(mint)
+                    note("Плагин обрабатывает весь микс до эквалайзера и компрессора Clearwave. Чтобы изменить настройки, снова откройте «Весь EasyAudio».")
+                    HStack {
+                        Button("К быстрым настройкам"){m.master.useEditor=false}
+                        Button("Только EasyAudio"){m.soloEasy()}
+                            .help("Выключить остальные этапы мастеринга, кроме защиты от перегрузки")
+                    }
+                    note("«Разница» показывает всё, что EasyAudio убрал и добавил.")
+                }.frame(height:156,alignment:.leading)
+            } else {
+                EasyPanel(settings:$m.master.easy,page:$m.easyPage).disabled(!m.master.cleanup)
+            }
+        } else {
+            Group {
+                StableSegments(labels:["Весь микс","Только Mid","Только Side"],selected:m.master.focus) {
+                    m.master.focus=$0
+                }.frame(width:518,height:26)
+                line("Мерцание",$m.master.treble)
+                line("Свист • нейросеть",$m.master.whistle)
+            }.disabled(!m.master.cleanup)
+            note("Мерцание ослабляет короткие спектральные всплески, нейросеть ищет узкие пики от 4,1 до 15 кГц. Оранжевые метки показывают срабатывания.")
+            note("После расчёта выберите «Что убрано». Если слышны ноты или согласные, уменьшите интенсивность и сравните снова.")
+        }
     }
     @ViewBuilder var eq:some View {
         HStack {

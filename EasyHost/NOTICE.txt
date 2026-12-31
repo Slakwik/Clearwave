@@ -1,0 +1,15 @@
+clap/ contains the unmodified headers needed by this command-line host from
+https://github.com/free-audio/clap/tree/1.2.11/include/clap
+Revision e0657772aac32bb40ab383d9bc2e342ee77aab6a, MIT license in clap/LICENSE.
+
+The separate CLAP plugin bundled by the macOS build is EasyAudio 1.0.4 by
+lichess12345, distributed unmodified. Its license is in EasyAudio-LICENSE.
+Release: https://github.com/lichess12345/EasyAudio/releases/tag/easyaudio-v1.0.4
+Source: https://github.com/lichess12345/EasyAudio/tree/easyaudio-v1.0.4
+
+EasyAudio source archive (v1.0.4, commit 91fb00bf864e08ebddcc8cd9ef989e9c27505036)
+https://github.com/lichess12345/EasyAudio/archive/91fb00bf864e08ebddcc8cd9ef989e9c27505036.zip
+Build instructions and dependency versions
+https://github.com/lichess12345/EasyAudio/blob/easyaudio-v1.0.4/.github/workflows/build.yml
+https://github.com/juce-framework/JUCE/tree/8.0.4
+https://github.com/free-audio/clap-juce-extensions/tree/6da5b6dc5b3c342c99409410c2251c3f95a0b761

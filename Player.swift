@@ -35,6 +35,8 @@ func stamp(_ t:Double)->String { String(format:"%d:%02d",Int(t)/60,Int(t)%60) }
     }
     @Published var section=1
     @Published var master=MasterSettings()
+    @Published var easyPage=0
+    @Published var editor:Process?
     @Published var listenDelta=false
     @Published var cycle:Double?
     @Published var blind:Bool?
@@ -541,10 +543,10 @@ struct CompareControls:View {
                     m.audition(($0==0) != flip ? 0:1)
                 }.frame(width:288,height:26)
             } else {
-                StableSegments(labels:["Оригинал",m.dirty ? "Прошлый" : "Мастер"] + (m.removed == nil ? [] : ["Что убрано"]),
+                StableSegments(labels:["Оригинал",m.dirty ? "Прошлый" : "Мастер"] + (m.removed == nil ? [] : [m.result?.master?.settings.easyAudio==true ? "Разница" : "Что убрано"]),
                                selected:m.listenDelta ? 2 : m.before ? 0:1,choose:m.audition)
                 .frame(width:288,height:26)
-                .help("«Что убрано» воспроизводит только разницу до и после спектральной очистки")
+                .help("Разница между сигналами до и после очистки, включая добавленные гармоники. На экспорт не влияет.")
             }
             }.frame(width:528,height:28,alignment:.trailing)
         } else {Text("Оригинал").foregroundStyle(.secondary)}
@@ -573,7 +575,7 @@ struct Panel:View {
             HStack {
                 Image(systemName:"waveform").foregroundStyle(mint)
                 Text("Clearwave").font(.title3.bold())
-                Text("2.1").font(.caption.weight(.medium)).foregroundStyle(mint)
+                Text("2.2").font(.caption.weight(.medium)).foregroundStyle(mint)
                 Spacer()
                 Button("Открыть файл…"){m.choose()}.keyboardShortcut("o").disabled(m.busy)
             }
@@ -713,10 +715,16 @@ struct Panel:View {
             HStack {
                 VStack(alignment:.leading,spacing:5) {
                     Text(m.status).lineLimit(2).help(m.status)
-                    if m.busy {ProgressView(value:m.amount).frame(width:200)}
+                    if m.editor != nil {Text("Примените настройки или закройте редактор.").font(.caption).foregroundStyle(.secondary)}
+                    else if m.busy {ProgressView(value:m.amount).frame(width:200)}
                     else {Text("MP3  •  320 кбит/с  •  С обложкой и тегами").font(.caption).foregroundStyle(.secondary)}
                 }
                 Spacer()
+                if let editor=m.editor {
+                    Button("К редактору") {
+                        NSRunningApplication(processIdentifier:editor.processIdentifier)?.activate(options:[.activateAllWindows])
+                    }
+                }
                 if m.rendering != nil {
                     Button("Остановить") {m.rendering?.cancel()}
                     Text("\(Int(m.amount*100))%").monospacedDigit()
