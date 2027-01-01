@@ -100,6 +100,11 @@ struct MasterPanel:View {
             if m.master.easyAudio {
                 Button {m.openEditor()} label:{Label("Весь EasyAudio…",systemImage:"slider.horizontal.3")}
                     .help("Открыть все модули EasyAudio и настроить их во время прослушивания")
+                if let guide=URL(string:"https://github.com/Slakwik/Clearwave/blob/main/docs/PRACTICE.ru.md") {
+                    Link(destination:guide) {Image(systemName:"book")}
+                        .help("Открыть руководство по EasyAudio с примерами")
+                        .accessibilityLabel("Руководство по EasyAudio с примерами")
+                }
             }
             Spacer()
             StableSegments(labels:["Clearwave","EasyAudio"],selected:m.master.easyAudio ? 1:0) {

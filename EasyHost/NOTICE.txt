@@ -3,7 +3,13 @@ https://github.com/free-audio/clap/tree/1.2.11/include/clap
 Revision e0657772aac32bb40ab383d9bc2e342ee77aab6a, MIT license in clap/LICENSE.
 
 The separate CLAP plugin bundled by the macOS build is EasyAudio 1.0.4 by
-lichess12345, distributed unmodified. Its license is in EasyAudio-LICENSE.
+lichess12345. Clearwave modified the editor, preset names, value labels and
+tooltips on 2027-01-01 to provide a Russian interface. The modified plugin is
+distributed under the GNU AGPL v3. See EasyAudio-LICENSE.
+Russian source, tests and build instructions
+https://github.com/Slakwik/Clearwave/tree/main/EasyRu
+https://github.com/Slakwik/Clearwave/blob/main/README.md
+
 Release: https://github.com/lichess12345/EasyAudio/releases/tag/easyaudio-v1.0.4
 Source: https://github.com/lichess12345/EasyAudio/tree/easyaudio-v1.0.4
 

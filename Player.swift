@@ -575,7 +575,7 @@ struct Panel:View {
             HStack {
                 Image(systemName:"waveform").foregroundStyle(mint)
                 Text("Clearwave").font(.title3.bold())
-                Text("2.2").font(.caption.weight(.medium)).foregroundStyle(mint)
+                Text("2.2.1").font(.caption.weight(.medium)).foregroundStyle(mint)
                 Spacer()
                 Button("Открыть файл…"){m.choose()}.keyboardShortcut("o").disabled(m.busy)
             }

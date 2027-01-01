@@ -41,9 +41,20 @@ enum EasyError:LocalizedError {
     var errorDescription:String? {
         switch self {
         case .unavailable: return "В сборке нет EasyAudio. Переустановите Clearwave или выберите очистку Clearwave."
-        case .failed(let reason): return "Не удалось запустить обработку EasyAudio. "+reason
-        case .mismatch: return "После обработки EasyAudio изменилась длина или формат записи."
+        case .failed(let reason): return "Ошибка обработки в EasyAudio. "+reason
+        case .mismatch: return "EasyAudio изменил длительность или формат записи."
         }
+    }
+
+    static func helperMessage(_ process:Process,log:URL)->String {
+        // A crash log can end in an unrelated system diagnostic.
+        if process.terminationReason == .uncaughtSignal {
+            return "Процесс прерван сигналом \(process.terminationStatus)."
+        }
+        if let message=(try? String(contentsOf:log,encoding:.utf8))?.split(separator:"\n").last {
+            return String(message.prefix(180))
+        }
+        return "Код ошибки \(process.terminationStatus)."
     }
 }
 
@@ -103,9 +114,7 @@ struct EasyProcessor {
         }
         try Task.checkCancellation()
         guard job.terminationReason == .exit, job.terminationStatus==0 else {
-            let error=(try? String(contentsOf:errors,encoding:.utf8)) ?? ""
-            let reason=error.split(separator:"\n").last.map {String($0.prefix(180))} ?? "Код ошибки \(job.terminationStatus)."
-            throw EasyError.failed(reason)
+            throw EasyError.failed(EasyError.helperMessage(job,log:errors))
         }
         try assertLength(processed)
         try ffmpeg(["-f","f32le","-ar",String(rate),"-ac",String(channels),"-i",processed.path,"-c:a","pcm_f32le",output.path])

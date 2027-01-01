@@ -26,17 +26,17 @@ class Transport {
         auto ports=static_cast<const clap_plugin_audio_ports_t*>(p->get_extension(p,CLAP_EXT_AUDIO_PORTS));
         auto delay=static_cast<const clap_plugin_latency_t*>(p->get_extension(p,CLAP_EXT_LATENCY));
         auto mode=static_cast<const clap_plugin_render_t*>(p->get_extension(p,CLAP_EXT_RENDER));
-        if (!ports || !delay) throw Error("Missing audio port or latency extension");
+        if (!ports || !delay) throw Error("Плагин не сообщил данные о задержке или аудиопортах.");
         for (bool in : {true,false}) {
             clap_audio_port_info_t info{};
             if (ports->count(p,in)!=1 || !ports->get(p,0,in,&info) || info.channel_count!=2)
-                throw Error("Expected stereo CLAP ports");
+                throw Error("Для прослушивания нужны стереовход и стереовыход плагина.");
         }
-        if (mode && !mode->set(p,CLAP_RENDER_REALTIME)) throw Error("CLAP preview unavailable");
+        if (mode && !mode->set(p,CLAP_RENDER_REALTIME)) throw Error("Плагин не поддерживает обработку в реальном времени.");
         s.active=p->activate(p,rate,1,block);
-        if (!s.active) throw Error("Cannot activate CLAP preview");
+        if (!s.active) throw Error("Не удалось подготовить плагин к прослушиванию.");
         latency=delay->get(p);
-        if (latency>5*rate) throw Error("Unexpected preview delay");
+        if (latency>5*rate) throw Error("Задержка при прослушивании превышает 5 с.");
     }
 
     int64_t position() const {
@@ -56,13 +56,13 @@ class Transport {
             uint32_t want=static_cast<uint32_t>(std::min<int64_t>(n-consumed,length-file.framePosition));
             NSError* e=nil;
             if (![file readIntoBuffer:input frameCount:want error:&e] || !input.frameLength)
-                throw Error("Cannot read preview audio");
+                throw Error("Не удалось прочитать фрагмент трека для прослушивания.");
             for (int c=0;c<2;++c)
                 std::copy_n(input.floatChannelData[mono ? 0:c],input.frameLength,a[c]+consumed);
             consumed+=input.frameLength;
         }
         AVAudioPCMBuffer* output=[[AVAudioPCMBuffer alloc] initWithPCMFormat:stereo frameCapacity:n];
-        if (!output) throw Error("Cannot allocate preview buffer");
+        if (!output) throw Error("Не удалось выделить память для буфера воспроизведения.");
         output.frameLength=n;
         float* ap[]={a[0],a[1]};
         float* bp[]={output.floatChannelData[0],output.floatChannelData[1]};
@@ -75,10 +75,10 @@ class Transport {
         proc.audio_inputs_count=proc.audio_outputs_count=1;
         proc.in_events=&s.inputs;
         proc.out_events=&s.outputs;
-        if (s.plugin->process(s.plugin,&proc)==CLAP_PROCESS_ERROR) throw Error("Preview processing failed");
+        if (s.plugin->process(s.plugin,&proc)==CLAP_PROCESS_ERROR) throw Error("Не удалось обработать трек при прослушивании.");
         clock+=n;
         for (uint32_t i=0;i<n;++i) {
-            if (!std::isfinite(bp[0][i]) || !std::isfinite(bp[1][i])) throw Error("Invalid preview sample");
+            if (!std::isfinite(bp[0][i]) || !std::isfinite(bp[1][i])) throw Error("При прослушивании плагин вернул некорректное значение аудиосигнала.");
             if (mono) bp[0][i]=bp[1][i]=(bp[0][i]+bp[1][i])*0.5f;
         }
         return output;
@@ -116,16 +116,16 @@ public:
         NSURL* url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
         file=[[AVAudioFile alloc] initForReading:url commonFormat:AVAudioPCMFormatFloat32
                                   interleaved:NO error:&error];
-        if (!file || file.length<=0) throw Error("Cannot open preview file");
+        if (!file || file.length<=0) throw Error("Не удалось открыть трек для прослушивания.");
         AVAudioFormat* format=file.processingFormat;
         length=file.length;
         mono=format.channelCount==1;
         rate=format.sampleRate;
         if ((!mono && format.channelCount!=2) || !(rate>=22050 && rate<=192000))
-            throw Error("Unsupported preview format");
+            throw Error("Для прослушивания нужна моно- или стереозапись с частотой дискретизации от 22 050 до 192 000 Гц.");
         stereo=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
         input=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:block];
-        if (!input || !stereo) throw Error("Cannot allocate preview audio");
+        if (!input || !stereo) throw Error("Не удалось подготовить аудиоданные для прослушивания.");
         activate();
     }
     Transport(const Transport&)=delete;
@@ -151,7 +151,7 @@ public:
                 NSError* error=nil;
                 if (![engine connect:node to:engine.mainMixerNode format:stereo error:&error]) {
                     engine=nil;node=nil;
-                    throw Error("Cannot connect preview node");
+                    throw Error("Не удалось подключить проигрыватель к микшеру.");
                 }
             } else
 #endif
@@ -162,7 +162,7 @@ public:
         try {
             s.plugin->reset(s.plugin);
             s.running=s.plugin->start_processing(s.plugin);
-            if (!s.running) throw Error("Cannot start CLAP preview");
+            if (!s.running) throw Error("Не удалось начать обработку в реальном времени.");
             const int64_t warm=std::min<int64_t>(cursor,static_cast<int64_t>(rate*0.1));
             file.framePosition=cursor-warm;
             int64_t skip=warm+latency;
@@ -172,10 +172,10 @@ public:
             }
             fill();
             NSError* error=nil;
-            if (![engine startAndReturnError:&error]) throw Error("Cannot start audio device");
+            if (![engine startAndReturnError:&error]) throw Error("Не удалось запустить устройство вывода звука.");
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
             if (@available(macOS 27, *)) {
-                if (![node playAndReturnError:&error]) throw Error("Cannot start preview player");
+                if (![node playAndReturnError:&error]) throw Error("Не удалось запустить воспроизведение.");
             } else
 #endif
             { [node play]; }

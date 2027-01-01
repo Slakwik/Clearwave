@@ -51,7 +51,7 @@ extension Studio {
                     NSApp.activate(ignoringOtherApps:true)
                     guard process.terminationReason == .exit,process.terminationStatus==0 else {
                         if process.terminationReason == .exit,process.terminationStatus==2 {self.status=previous;return}
-                        let reason=(try? String(contentsOf:log,encoding:.utf8))?.split(separator:"\n").last ?? ""
+                        let reason=EasyError.helperMessage(process,log:log)
                         self.status="Редактор EasyAudio закрылся с ошибкой. "+String(reason.prefix(130))
                         return
                     }

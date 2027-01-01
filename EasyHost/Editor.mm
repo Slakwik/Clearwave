@@ -90,10 +90,10 @@ constexpr int bar=52;
     }
     gui=static_cast<const clap_plugin_gui_t*>(p->get_extension(p,CLAP_EXT_GUI));
     if(!gui || !gui->is_api_supported(p,CLAP_WINDOW_API_COCOA,false) || !gui->create(p,CLAP_WINDOW_API_COCOA,false))
-        throw Error("Cannot open EasyAudio editor");
+        throw Error("Не удалось открыть редактор EasyAudio.");
     created=true;
     uint32_t w=0,h=0;
-    if(!gui->get_size(p,&w,&h)||!w||!h) throw Error("Invalid editor size");
+    if(!gui->get_size(p,&w,&h)||!w||!h) throw Error("EasyAudio передал неверный размер окна редактора.");
     window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,w,h+bar)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
@@ -108,7 +108,7 @@ constexpr int bar=52;
     scroll.documentView=canvas;
     [window.contentView addSubview:scroll];
     clap_window_t embed{};embed.api=CLAP_WINDOW_API_COCOA;embed.cocoa=(__bridge void*)canvas;
-    if(!gui->set_parent(p,&embed)) throw Error("Cannot attach EasyAudio view");
+    if(!gui->set_parent(p,&embed)) throw Error("Не удалось встроить редактор EasyAudio в окно Clearwave.");
     [self fitWidth:w height:h];
     NSStackView* panel=[[NSStackView alloc] initWithFrame:NSMakeRect(16,6,window.contentView.bounds.size.width-32,40)];
     panel.autoresizingMask=NSViewWidthSizable;
@@ -116,6 +116,7 @@ constexpr int bar=52;
     panel.spacing=14;
     if(transport) {
         play=[NSButton buttonWithTitle:@"Слушать" target:self action:@selector(toggle:)];
+        play.toolTip=@"Нажмите пробел, чтобы начать или приостановить прослушивание с текущими настройками.";
         [play.widthAnchor constraintEqualToConstant:94].active=YES;
         play.keyEquivalent=@" ";
         [panel addArrangedSubview:play];
@@ -125,6 +126,7 @@ constexpr int bar=52;
         [panel addArrangedSubview:clockText];
         scrub=[NSSlider sliderWithValue:transport->time() minValue:0 maxValue:transport->duration() target:self action:@selector(jump:)];
         [scrub setAccessibilityLabel:@"Позиция в треке"];
+        scrub.toolTip=@"Переместите ползунок, чтобы перейти к нужному месту в треке.";
         [scrub setContentHuggingPriority:100 forOrientation:NSLayoutConstraintOrientationHorizontal];
         scrub.continuous=NO;
         [panel addArrangedSubview:scrub];
@@ -134,12 +136,14 @@ constexpr int bar=52;
         [panel addArrangedSubview:prompt];
     }
     NSButton* cancel=[NSButton buttonWithTitle:@"Отмена" target:self action:@selector(closeEditor:)];
+    cancel.toolTip=@"Закрыть редактор без применения изменений.";
     NSButton* save=[NSButton buttonWithTitle:@"Применить в Clearwave" target:self action:@selector(apply:)];
+    save.toolTip=@"Передать настройки EasyAudio в Clearwave и закрыть редактор (⌘↩).";
     save.keyEquivalent=@"\r";save.keyEquivalentModifierMask=NSEventModifierFlagCommand;
     save.bezelColor=[NSColor systemTealColor];
     [panel addArrangedSubview:cancel];[panel addArrangedSubview:save];
     [window.contentView addSubview:panel];
-    if(!gui->show(p))throw Error("Cannot show EasyAudio");
+    if(!gui->show(p))throw Error("Не удалось показать окно EasyAudio.");
     timer=[NSTimer timerWithTimeInterval:0.012 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     [window makeKeyAndOrderFront:nil];
@@ -150,6 +154,7 @@ constexpr int bar=52;
     NSAlert* alert=[[NSAlert alloc]init];
     alert.messageText=@"Ошибка EasyAudio";
     alert.informativeText=[NSString stringWithUTF8String:message];
+    [alert addButtonWithTitle:@"Закрыть"];
     [alert beginSheetModalForWindow:window completionHandler:nil];
 }
 -(void)toggle:(id)sender {

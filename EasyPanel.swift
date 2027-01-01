@@ -65,8 +65,8 @@ struct EasyPanel:View {
                 }
             }
             HStack(spacing:12) {
-                Toggle("Multi",isOn:$settings.multi).toggleStyle(.checkbox)
-                    .help("Раздельно обработать низкие и высокие частоты. Расчёт займёт больше времени.")
+                Toggle("Двойное разрешение",isOn:$settings.multi).toggleStyle(.checkbox)
+                    .help("Точнее разобрать бас и сократить предэхо на высоких частотах. Расчёт займёт больше времени.")
                 Divider().frame(height:14)
                 Text(!settings.active ? "Все эффекты отключены." :
                     page==2 ? "Синтез добавляет новые звуки. При 0 % во всех полосах он выключен." :
